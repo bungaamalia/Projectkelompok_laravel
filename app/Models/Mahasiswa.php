@@ -3,16 +3,12 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Mahasiswa extends Model
 {
     protected $table = 'mahasiswas';
-
     protected $primaryKey = 'nim';
-
     public $incrementing = false;
-
     protected $keyType = 'string';
 
     protected $fillable = [
@@ -20,21 +16,24 @@ class Mahasiswa extends Model
         'id_user',
         'program_studi',
         'angkatan',
+        'semester',
+        'status_akademik',
     ];
 
-    /**
-     * Relasi mahasiswa dengan akun pengguna.
-     */
-    public function user(): BelongsTo
+    protected $appends = ['nama_lengkap'];
+
+    public function user()
     {
-        return $this->belongsTo(User::class, 'id_user');
+        return $this->belongsTo(User::class, 'id_user', 'id');
     }
 
-    /**
-     * Gunakan NIM sebagai identitas pada URL.
-     */
-    public function getRouteKeyName(): string
+    public function presensis()
     {
-        return 'nim';
+        return $this->hasMany(Presensi::class, 'nim', 'nim');
+    }
+
+    public function getNamaLengkapAttribute(): string
+    {
+        return $this->user->name ?? $this->nim;
     }
 }

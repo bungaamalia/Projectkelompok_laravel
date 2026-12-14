@@ -3,42 +3,34 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Presensi extends Model
 {
     protected $table = 'presensis';
-
-    protected $primaryKey = 'id_presensi';
+    protected $primaryKey = 'id';
 
     protected $fillable = [
         'id_sesi',
         'nim',
-        'tanggal_presensi',
-        'waktu_presensi',
         'status',
-        'keterangan',
+        'waktu_hadir',
+        'alasan',
+        'metode',
+        'latitude',
+        'longitude',
     ];
 
     protected $casts = [
-        'tanggal_presensi' => 'date',
+        'waktu_hadir' => 'datetime',
     ];
 
-    public function sesi(): BelongsTo
+    public function sesiPresensi()
     {
-        return $this->belongsTo(
-            SesiPresensi::class,
-            'id_sesi',
-            'id_sesi'
-        );
+        return $this->belongsTo(SesiPresensi::class, 'id_sesi', 'id_sesi');
     }
 
-    public function mahasiswa(): BelongsTo
+    public function mahasiswa()
     {
-        return $this->belongsTo(
-            Mahasiswa::class,
-            'nim',
-            'nim'
-        );
+        return $this->belongsTo(Mahasiswa::class, 'nim', 'nim');
     }
 }

@@ -2,89 +2,81 @@
 
 namespace App\Models;
 
-<<<<<<< HEAD
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
-=======
->>>>>>> adf6543c822861eed8508458e30f7487ead6e5d9
-use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
-<<<<<<< HEAD
+use Illuminate\Support\Facades\Storage;
+use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
 {
-    /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable;
-
-    /**
-     * The attributes that are mass assignable.
-     *
-     * @var list<string>
-     */
-    protected $fillable = [
-        'name',
-=======
-use Illuminate\Database\Eloquent\Relations\HasOne;
-
-class User extends Authenticatable
-{
-    use HasFactory, Notifiable;
+    use HasApiTokens, HasFactory, Notifiable;
 
     protected $fillable = [
-        'name',
         'username',
-        'role',
->>>>>>> adf6543c822861eed8508458e30f7487ead6e5d9
+        'name',
         'email',
+        'foto_profil',
+        'role',
+        'no_hp',
+        'foto',
+        'is_active',
         'password',
     ];
 
-<<<<<<< HEAD
-    /**
-     * The attributes that should be hidden for serialization.
-     *
-     * @var list<string>
-     */
-=======
->>>>>>> adf6543c822861eed8508458e30f7487ead6e5d9
     protected $hidden = [
         'password',
         'remember_token',
     ];
 
-<<<<<<< HEAD
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
-=======
->>>>>>> adf6543c822861eed8508458e30f7487ead6e5d9
     protected function casts(): array
     {
         return [
             'email_verified_at' => 'datetime',
-            'password' => 'hashed',
+            'is_active'         => 'boolean',
+            'password'          => 'hashed',
         ];
     }
-<<<<<<< HEAD
-=======
 
-    /**
-     * Relasi akun dengan data mahasiswa.
-     */
-    public function mahasiswa(): HasOne
+    public function mahasiswa()
     {
         return $this->hasOne(Mahasiswa::class, 'id_user', 'id');
     }
 
-    /**
-     * Relasi akun dengan data dosen.
-     */
-    public function dosen(): HasOne
+    public function dosen()
     {
         return $this->hasOne(Dosen::class, 'id_user', 'id');
     }
->>>>>>> adf6543c822861eed8508458e30f7487ead6e5d9
+
+    public function toProfile(): array
+    {
+        $profile = [
+            'id'        => $this->id,
+            'username'  => $this->username,
+            'name'      => $this->name,
+            'nama'      => $this->name,
+            'email'     => $this->email,
+            'role'      => $this->role,
+            'no_hp'     => $this->no_hp,
+            'foto'      => $this->foto,
+            'foto_url'  => $this->foto ? Storage::disk('public')->url($this->foto) : null,
+            'is_active' => (bool) ($this->is_active ?? true),
+        ];
+
+        if ($this->role === 'Mahasiswa' && $this->mahasiswa) {
+            $profile['nim']           = $this->mahasiswa->nim;
+            $profile['program_studi'] = $this->mahasiswa->program_studi;
+            $profile['angkatan']      = $this->mahasiswa->angkatan;
+        } elseif ($this->role === 'Dosen' && $this->dosen) {
+            $profile['nidn']          = $this->dosen->nidn;
+            $profile['program_studi'] = $this->dosen->program_studi;
+        }
+
+        return $profile;
+    }
+
+    public function getFotoProfilUrlAttribute(): ?string
+    {
+        return $this->foto_profil ? asset('storage/' . $this->foto_profil) : null;
+    }
 }

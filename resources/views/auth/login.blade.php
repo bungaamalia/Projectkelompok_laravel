@@ -73,6 +73,9 @@
             font-size: 12px;
         }
     </style>
+    <link rel="icon" type="image/png" href="{{ asset('favicon.png') }}?v=ucs1">
+    <link rel="shortcut icon" href="{{ asset('favicon.ico') }}?v=ucs1">
+    <link rel="apple-touch-icon" href="{{ asset('apple-touch-icon.png') }}?v=ucs1">
 </head>
 
 <body>
@@ -125,15 +128,18 @@
                 >
             </div>
 
+            <div class="d-flex justify-content-end mb-3">
+                <a href="{{ route('password.request') }}" class="text-decoration-none small fw-semibold">Lupa Password?</a>
+            </div>
             <button type="submit" class="btn btn-login">
                 Masuk
             </button>
         </form>
 
         <div class="hint mt-4">
-            <strong>Akun demo:</strong><br>
-            Admin: admin / password<br>
-            Dosen: dosen (atau 0412089001) / password<br>
+            <strong>Contoh Login Akun:</strong><br>
+            
+            Dosen: 0412089001 (atau 19880101) / password<br>
             Mahasiswa: 24100001 / password
         </div>
     </div>

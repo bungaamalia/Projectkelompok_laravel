@@ -2,166 +2,173 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\JadwalPerkuliahan;
+use App\Models\MataKuliah;
+use App\Models\SesiPresensi;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class SesiPresensiController extends Controller
 {
-    public function index(Request $request)
+    private function getDosenIdentifier(): ?string
     {
-        // 1. Ambil semua sesi aktif dari Session
-        $sesiList = session('sesi_aktif_list', [
-            1 => [
-                'id_sesi' => 1,
-                'nama_mk' => 'Algoritma dan Pemrograman',
-                'pertemuan_ke' => 1,
-                'dosen' => 'Andi Saputra, M.Kom.',
-                'token_pin' => 'AB12-CD34',
-                'waktu_buka' => '08:00',
-                'waktu_tutup' => '23:59',
-                'status' => 'Aktif',
-                'jumlah_hadir' => 0
-            ]
-        ]);
+        $user = Auth::user();
+        if (!$user) return null;
 
-        // 2. Filter otomatis: Hapus sesi yang sudah melewati waktu_tutup
-        $waktuSekarang = date('H:i');
-        foreach ($sesiList as $id => $sesi) {
-            if ($waktuSekarang > $sesi['waktu_tutup']) {
-                $sesiList[$id]['status'] = 'Selesai';
-            }
+        if (method_exists($user, 'dosen') && $user->dosen && !empty($user->dosen->nidn)) {
+            return (string) $user->dosen->nidn;
         }
-        session(['sesi_aktif_list' => $sesiList]);
-
-        // 3. Tentukan sesi yang sedang dipilih/diklik oleh user
-        $selectedId = $request->get('id_sesi', array_key_first($sesiList));
-        $sesiAktif = $sesiList[$selectedId] ?? null;
-
-        $riwayatPresensi = session('riwayat_presensi', []);
-
-        return view('sesi.index', compact('sesiList', 'sesiAktif', 'riwayatPresensi'));
+        return !empty($user->username) ? (string) $user->username : null;
     }
 
-    // DOSEN: Buka Sesi Baru
+    private function queryJadwalDosen()
+    {
+        $user = Auth::user();
+        $query = JadwalPerkuliahan::with('mataKuliah');
+        $table = (new JadwalPerkuliahan)->getTable();
+
+        if ($user && strtolower($user->role ?? '') === 'dosen') {
+            $nidn = $this->getDosenIdentifier();
+            if (Schema::hasColumn($table, 'nidn')) {
+                $query->where('nidn', $nidn ?? '__NONE__');
+            } elseif (Schema::hasColumn($table, 'dosen_id') && method_exists($user, 'dosen') && $user->dosen) {
+                $query->where('dosen_id', $user->dosen->id);
+            } elseif (Schema::hasColumn($table, 'user_id')) {
+                $query->where('user_id', $user->id);
+            }
+        }
+
+        return $query;
+    }
+
+    public function index()
+    {
+        // ucsAutoSyncSesiDosen: Lengkapi nidn/id_dosen pada sesi_presensis yang dibuat dari mobile Flutter
+        if (\Illuminate\Support\Facades\Schema::hasTable('sesi_presensis') && \Illuminate\Support\Facades\Schema::hasColumn('sesi_presensis', 'nidn')) {
+            $jTblSync = collect(['jadwal_perkuliahans', 'jadwal_kuliahs', 'jadwals'])->first(fn($t) => \Illuminate\Support\Facades\Schema::hasTable($t));
+            if ($jTblSync && \Illuminate\Support\Facades\Schema::hasColumn($jTblSync, 'nidn')) {
+                \Illuminate\Support\Facades\DB::statement("UPDATE sesi_presensis sp JOIN {$jTblSync} jp ON sp.kode_mk = jp.kode_mk SET sp.nidn = jp.nidn WHERE (sp.nidn IS NULL OR sp.nidn = '' OR sp.nidn = '0000000000') AND jp.nidn IS NOT NULL AND jp.nidn <> ''");
+            }
+        }
+        $user = Auth::user();
+        $jadwals = $this->queryJadwalDosen()->get();
+
+        $kodeMkDiampu = $jadwals->pluck('kode_mk')->filter()->unique()->values();
+
+        $semesters = $jadwals->map(function ($j) {
+            $mk = $j->mataKuliah;
+            return $mk->semester ?? $j->semester ?? null;
+        })->filter()->unique()->sort()->values();
+
+        $sesiQuery = SesiPresensi::with(['mataKuliah', 'presensis'])
+            ->orderByDesc('tanggal')
+            ->orderByDesc('waktu_buka');
+
+        if ($user && strtolower($user->role ?? '') === 'dosen') {
+            $sesiQuery->whereIn('kode_mk', $kodeMkDiampu->isNotEmpty() ? $kodeMkDiampu : ['__NONE__']);
+        }
+
+        $sesis = $sesiQuery->get();
+        $mataKuliahs = MataKuliah::whereIn('kode_mk', $kodeMkDiampu->isNotEmpty() ? $kodeMkDiampu : ['__NONE__'])->get();
+
+        return view('sesi.index', compact('jadwals', 'mataKuliahs', 'semesters', 'sesis'));
+    }
+
     public function store(Request $request)
     {
-        $request->validate([
-            'nama_mk' => 'required',
-            'pertemuan_ke' => 'required|numeric',
-            'durasi' => 'nullable|numeric'
+        $table = (new JadwalPerkuliahan)->getTable();
+
+        $validated = $request->validate([
+            'id_jadwal'    => "required|exists:$table,id_jadwal",
+            'pertemuan_ke' => 'required|integer|min:1|max:16',
+            'tanggal'      => 'required|date',
+            'waktu_buka'   => 'required',
+            'waktu_tutup'  => 'required',
+            'metode'       => 'required|in:qr,pin,lokasi',
         ]);
 
-        $durasi = $request->input('durasi', 120); // Default durasi 120 menit jika tidak diisi
-        $idSesi = 'SESI-' . rand(100, 999);
-        $tokenPin = strtoupper(Str::random(4) . '-' . Str::random(4));
+        // Wajib jadwal milik dosen yang sedang login
+        $jadwal = $this->queryJadwalDosen()
+            ->where('id_jadwal', $validated['id_jadwal'])
+            ->first();
 
-        $sesiBaru = [
-            'id_sesi' => $idSesi,
-            'nama_mk' => $request->nama_mk,
-            'pertemuan_ke' => $request->pertemuan_ke,
-            'dosen' => session('user.nama', 'Dosen'),
-            'token_pin' => $tokenPin,
-            'waktu_buka' => date('H:i'),
-            'waktu_tutup' => date('H:i', strtotime("+{$durasi} minutes")),
-            'status' => 'Aktif',
-            'jumlah_hadir' => 0
+        if (!$jadwal) {
+            return back()
+                ->withInput()
+                ->with('error', 'Mata kuliah / jadwal tersebut tidak terdaftar sebagai mata kuliah yang Anda ampu.');
+        }
+
+        $pin = strtoupper(Str::random(6));
+        $payload = [
+            'id_jadwal'    => $jadwal->id_jadwal,
+            'kode_mk'      => $jadwal->kode_mk,
+            'pertemuan_ke' => $validated['pertemuan_ke'],
+            'tanggal'      => $validated['tanggal'],
+            'waktu_buka'   => $validated['waktu_buka'],
+            'waktu_tutup'  => $validated['waktu_tutup'],
+            'metode'       => $validated['metode'],
+            'token_pin'    => $pin,
+            'token_qr'     => 'UCS-' . $jadwal->kode_mk . '-' . $pin,
         ];
 
-        // Simpan ke daftar array sesi aktif
-        $sesiList = session('sesi_aktif_list', []);
-        $sesiList[$idSesi] = $sesiBaru;
+        if (Schema::hasColumn('sesi_presensis', 'status')) {
+            $payload['status'] = 'aktif';
+        }
 
-        session(['sesi_aktif_list' => $sesiList]);
+        SesiPresensi::create($payload);
 
-        return redirect()->route('sesi.index', ['id_sesi' => $idSesi])
-            ->with('success', 'Sesi presensi ' . $request->nama_mk . ' berhasil dibuka!');
+        $mk = $jadwal->mataKuliah;
+        $namaMk = $mk->nama_mk ?? $jadwal->kode_mk;
+        return redirect()->route('sesi.index')->with('success', "Sesi presensi $namaMk (Pertemuan {$validated['pertemuan_ke']}) berhasil dibuka.");
     }
 
-    // DOSEN: Tutup Sesi Spesifik
+    public function submit(Request $request)
+    {
+        return $this->store($request);
+    }
+
+    public function tutup($id)
+    {
+        $sesi = SesiPresensi::findOrFail($id);
+        if (Schema::hasColumn('sesi_presensis', 'status')) {
+            $sesi->update(['status' => 'tutup']);
+        } else {
+            $sesi->update(['waktu_tutup' => now('Asia/Jakarta')->format('H:i:s')]);
+        }
+        return back()->with('success', 'Sesi presensi berhasil ditutup.');
+    }
+
     public function close($id)
     {
-        $sesiList = session('sesi_aktif_list', []);
-        if (isset($sesiList[$id])) {
-            $sesiList[$id]['status'] = 'Selesai';
-            session(['sesi_aktif_list' => $sesiList]);
-        }
-
-        return redirect()->route('sesi.index')->with('success', 'Sesi presensi telah ditutup!');
+        return $this->tutup($id);
     }
 
-    // DOSEN: Hapus Sesi Presensi
+    public function perbaruiToken($id)
+    {
+        $sesi = SesiPresensi::findOrFail($id);
+        $pin = strtoupper(Str::random(6));
+        $sesi->update([
+            'token_pin' => $pin,
+            'token_qr'  => 'UCS-' . $sesi->kode_mk . '-' . $pin,
+        ]);
+        return back()->with('success', 'Token / QR Code presensi berhasil diperbarui.');
+    }
+
     public function destroy($id)
     {
-        $sesiList = session('sesi_aktif_list', []);
-        if (isset($sesiList[$id])) {
-            unset($sesiList[$id]);
-            session(['sesi_aktif_list' => $sesiList]);
-        }
+        $sesi = SesiPresensi::findOrFail($id);
+        $user = Auth::user();
 
-        return redirect()->route('sesi.index')->with('success', 'Sesi berhasil dihapus.');
-    }
-
-    // MAHASISWA: Input PIN berdasarkan Sesi Matkul yang Dipilih
-    public function submitPresensi(Request $request)
-    {
-        $request->validate([
-            'id_sesi' => 'required',
-            'pin' => 'required'
-        ]);
-
-        $sesiList = session('sesi_aktif_list', []);
-        $idSesi = $request->id_sesi;
-
-        if (!isset($sesiList[$idSesi])) {
-            return back()->withErrors(['msg' => 'Sesi presensi mata kuliah ini tidak ditemukan atau sudah ditutup!']);
-        }
-
-        $targetSesi = $sesiList[$idSesi];
-
-        // Cek Durasi Waktu
-        if (date('H:i') > $targetSesi['waktu_tutup']) {
-            $sesiList[$idSesi]['status'] = 'Selesai';
-            session(['sesi_aktif_list' => $sesiList]);
-            return back()->withErrors(['msg' => 'Waktu presensi mata kuliah ini telah habis!']);
-        }
-
-        // Cek Keabsahan PIN (Mengabaikan tanda strip/spasi)
-        $pinInput = str_replace(['-', ' '], '', strtoupper($request->pin));
-        $pinTarget = str_replace(['-', ' '], '', strtoupper($targetSesi['token_pin']));
-
-        if ($pinInput !== $pinTarget) {
-            return back()->withErrors(['msg' => 'PIN Token Presensi salah! Silakan periksa kembali.']);
-        }
-
-        // Cek apakah mahasiswa sudah presensi di sesi ini
-        $riwayat = session('riwayat_presensi', []);
-        $nim = session('user.username');
-
-        foreach ($riwayat as $r) {
-            if ($r['nim'] === $nim && $r['id_sesi'] === $idSesi) {
-                return back()->withErrors(['msg' => 'Kamu sudah mengisi presensi untuk mata kuliah ini!']);
+        if ($user && strtolower($user->role ?? '') === 'dosen') {
+            $kodeMkDiampu = $this->queryJadwalDosen()->pluck('kode_mk');
+            if (!$kodeMkDiampu->contains($sesi->kode_mk)) {
+                return back()->with('error', 'Anda tidak berhak menghapus sesi mata kuliah dosen lain.');
             }
         }
 
-        // Catat Kehadiran
-        $riwayat[] = [
-            'id_sesi' => $idSesi,
-            'nim' => session('user.username'),
-            'nama' => session('user.nama'),
-            'nama_mk' => $targetSesi['nama_mk'],
-            'pertemuan_ke' => $targetSesi['pertemuan_ke'],
-            'waktu_presensi' => date('H:i:s'),
-            'status' => 'Hadir'
-        ];
-
-        // Tambah jumlah kehadiran
-        $sesiList[$idSesi]['jumlah_hadir'] += 1;
-
-        session([
-            'sesi_aktif_list' => $sesiList,
-            'riwayat_presensi' => $riwayat
-        ]);
-
-        return back()->with('success', 'Berhasil! Presensi ' . $targetSesi['nama_mk'] . ' kamu telah tercatat.');
+        $sesi->delete();
+        return back()->with('success', 'Sesi presensi berhasil dihapus.');
     }
 }

@@ -4,14 +4,14 @@ namespace App\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 class CheckAuth
 {
     public function handle(Request $request, Closure $next): Response
     {
-        // Cek apakah session 'user' ada
-        if (!$request->session()->has('user')) {
+        if (! Auth::check() && ! $request->session()->has('user')) {
             return redirect()
                 ->route('login')
                 ->withErrors([

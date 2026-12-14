@@ -3,19 +3,12 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
-use App\Models\User;
-use App\Models\JadwalPerkuliahan;
 
 class Dosen extends Model
 {
     protected $table = 'dosens';
-
     protected $primaryKey = 'nidn';
-
     public $incrementing = false;
-
     protected $keyType = 'string';
 
     protected $fillable = [
@@ -24,31 +17,20 @@ class Dosen extends Model
         'program_studi',
     ];
 
-    /**
-     * Relasi dosen dengan akun pengguna.
-     */
-    public function user(): BelongsTo
+    protected $appends = ['nama_lengkap'];
+
+    public function user()
     {
-        return $this->belongsTo(User::class, 'id_user');
+        return $this->belongsTo(User::class, 'id_user', 'id');
     }
 
-    /**
-     * Relasi dosen dengan jadwal perkuliahan.
-     */
-    public function jadwal(): HasMany
+    public function jadwals()
     {
-        return $this->hasMany(
-            JadwalPerkuliahan::class,
-            'nidn',
-            'nidn'
-        );
+        return $this->hasMany(JadwalPerkuliahan::class, 'nidn', 'nidn');
     }
 
-    /**
-     * Gunakan NIDN sebagai identitas pada URL.
-     */
-    public function getRouteKeyName(): string
+    public function getNamaLengkapAttribute(): string
     {
-        return 'nidn';
+        return $this->user->name ?? $this->nidn;
     }
 }
